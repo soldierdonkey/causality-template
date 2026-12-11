@@ -1,0 +1,65 @@
+# Checks your graphs and publishes them to GitHub Pages every time you save a change.
+# You don't need to edit this file. To change the app version, edit .causality-version.
+name: Publish
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download the app and the checker
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(tr -d '[:space:]' < .causality-version)"
+          if [ -z "$version" ]; then
+            echo "::error file=.causality-version::.causality-version is empty. It should hold a version such as v0.1.0."
+            exit 1
+          fi
+          mkdir -p dist
+          gh release download "$version" --repo soldierdonkey/causality \
+            --pattern dist.tar.gz --pattern cg-linux-x86_64 || {
+            echo "::error file=.causality-version::Version $version doesn't exist. Check .causality-version against https://github.com/soldierdonkey/causality/releases"
+            exit 1
+          }
+          tar -xzf dist.tar.gz -C dist
+          chmod +x cg-linux-x86_64
+
+      # Problems show up on the file and line, and as a table on this run's page.
+      # Errors stop the site from updating; warnings don't.
+      - name: Check your graphs
+        run: ./cg-linux-x86_64 check --format github content/*
+
+      - name: Add your graphs to the app
+        run: ./cg-linux-x86_64 bundle content --out dist/graphs
+
+      - uses: actions/configure-pages@v6
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
